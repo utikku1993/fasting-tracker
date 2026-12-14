@@ -90,6 +90,18 @@ async function saveSettings(patch) {
   armReminder();
 }
 
+/** Parses a goal typed in the display unit. Returns kg, null for blank, or NaN if out of range. */
+function parseGoalKg(raw) {
+  raw = String(raw ?? '').trim();
+  if (raw === '') return null;
+  const kg = L.unitToKg(Number(raw), unit());
+  return kg >= 20 && kg <= 400 ? Math.round(kg * 1000) / 1000 : NaN;
+}
+async function setGoalWeight(kg) {
+  await saveSettings({ goalWeightKg: kg });
+  changed(kg == null ? 'Goal weight cleared' : `Goal weight set to ${fmtW(kg)}`);
+}
+
 async function startFast(at) {
   if (at > Date.now()) return toast("A fast can't start in the future.");
   S.active = await DB.startFast(at, S.settings.fastHours);
@@ -394,8 +406,17 @@ function viewWeight() {
       ${tile('Latest', st.latest ? fmtW(st.latest.weightKg) : '—')}
       ${tile('7-day change', fmtWDelta(st.change7))}
       ${tile('30-day change', fmtWDelta(st.change30))}
-      ${tile('To goal', st.toGoal == null ? (S.settings.goalWeightKg == null ? 'No goal set' : '—') : fmtWDelta(st.toGoal))}
+      ${tile('To goal', st.toGoal == null ? (S.settings.goalWeightKg == null ? 'Not set' : '—') : fmtWDelta(st.toGoal))}
     </div>
+  </div></section>
+  <section class="section"><div class="wrap">
+    <div class="head"><h2>Goal weight</h2>${S.settings.goalWeightKg != null ? `<span class="muted">${fmtW(S.settings.goalWeightKg)}</span>` : ''}</div>
+    <form class="row bottom" data-form="goal-weight">
+      <div class="grow"><label for="gw">Goal weight (${unit()})</label>
+        <input id="gw" name="w" type="number" inputmode="decimal" step="0.1" min="1" value="${wInputValue(S.settings.goalWeightKg)}"></div>
+      <button class="primary" type="submit">${S.settings.goalWeightKg == null ? 'Set goal' : 'Update goal'}</button>
+      ${S.settings.goalWeightKg != null ? '<button type="button" data-act="clear-goal">Clear</button>' : ''}
+    </form>
   </div></section>
   <section class="section"><div class="wrap">
     <div class="head"><h2>Trend</h2></div>
@@ -892,6 +913,7 @@ const ACTIONS = {
     changed('Fast deleted');
   },
   'more-fasts': () => { S.histLimit += 100; render(); },
+  'clear-goal': () => setGoalWeight(null),
   'del-weight': async (b) => { if (!confirmTap(b)) return; await setWeight(b.dataset.date, null); changed('Weigh-in deleted'); },
   preset: async (b) => { await saveSettings({ fastHours: Number(b.dataset.h) }); render(); },
   'ics-end': () => downloadIcs('end'),
@@ -962,6 +984,11 @@ document.addEventListener('submit', (e) => {
       await setWeight(ds, kg);
       requestPersistence();
       changed(kg === null ? 'Weight cleared' : 'Weight saved');
+    } else if (kind === 'goal-weight') {
+      const kg = parseGoalKg(fd.get('w'));
+      if (kg === null) return toast('Enter a goal weight first.');
+      if (Number.isNaN(kg)) return toast('Enter a realistic goal weight.');
+      await setGoalWeight(kg);
     } else if (kind === 'day-water') {
       const ml = Number(fd.get('ml'));
       if (!Number.isFinite(ml) || ml < 0 || ml > 50000) return toast('Enter water in ml.');
@@ -988,10 +1015,10 @@ document.addEventListener('change', (e) => {
   if (!key) return;
   run(async () => {
     if (key === 'goalWeight') {
-      const raw = t.value.trim();
-      const kg = raw === '' ? null : L.unitToKg(Number(raw), unit());
-      if (kg !== null && !(kg >= 20 && kg <= 400)) { toast('Enter a realistic goal weight.'); return render(); }
-      await saveSettings({ goalWeightKg: kg === null ? null : Math.round(kg * 1000) / 1000 });
+      const kg = parseGoalKg(t.value);
+      if (Number.isNaN(kg)) { toast('Enter a realistic goal weight.'); return render(); }
+      if (kg !== S.settings.goalWeightKg) await setGoalWeight(kg);
+      return;
     } else if (key === 'unit' || key === 'eatWindowStart') {
       await saveSettings({ [key]: t.value });
     } else {
