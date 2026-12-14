@@ -3,7 +3,7 @@
 import { endActiveFast, startFast, kvGet } from './js/db.js';
 import { normalizeSettings, fmtDur, fastDuration } from './js/logic.js';
 
-const VERSION = 'ft-v3';
+const VERSION = 'ft-v4';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/logic.js', 'js/db.js', 'fonts/Outfit.ttf',

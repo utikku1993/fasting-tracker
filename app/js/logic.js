@@ -173,7 +173,8 @@ export function weightStats(entries, goalKg) {
     latest,
     change7: changeOver(7),
     change30: changeOver(30),
-    toGoal: goalKg == null ? null : latest.weightKg - goalKg,
+    // The change still needed to reach the goal: negative means lose, positive means gain.
+    toGoal: goalKg == null ? null : goalKg - latest.weightKg,
   };
 }
 

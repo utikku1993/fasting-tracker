@@ -114,7 +114,9 @@ test('weight stats', () => {
   assert.equal(st.latest.weightKg, 82);
   assert.equal(st.change7, -0.5);
   assert.equal(st.change30, -3);
-  assert.equal(st.toGoal, 4);
+  assert.equal(st.toGoal, -4); // 82 kg with a 78 kg goal: 4 kg still to lose
+  assert.equal(L.weightStats(e, 85).toGoal, 3); // goal above current weight: 3 kg to gain
+  assert.equal(L.weightStats(e, 82).toGoal, 0);
   assert.equal(L.weightStats(e.slice(-1), null).change7, null);
 });
 
