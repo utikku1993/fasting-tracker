@@ -187,3 +187,20 @@ textarea { min-height: 80px; resize: vertical; }
 .daybar-svg { border-radius: 8px; }
 .list .grow { flex: 1 1 12rem; }
 .list li > button { flex: none; }
+
+/* Body status */
+.stage-now { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.stage-name { font-size: 1.375rem; font-weight: 700; }
+.stage-track { margin: 4px 0 0; height: 10px; }
+.stage-marks { display: grid; grid-template-columns: repeat(6, 1fr); font-size: .8125rem; color: var(--muted); margin-bottom: 8px; }
+.stage-track .seg { fill: var(--soft); }
+.stage-track .seg-fill { fill: var(--eating); }
+.stage-track .seg-fill.now { fill: var(--accent); }
+.badge.ev-strong { background: var(--soft); }
+.badge.ev-typical { background: var(--soft); color: var(--muted); }
+.badge.ev-weak { background: transparent; border: 1px dashed var(--muted); color: var(--muted); }
+.stages { padding-left: 1.2rem; margin: 12px 0; }
+.stages li { margin-bottom: 12px; }
+.stages p { margin: 4px 0 0; }
+.sources { padding-left: 1.2rem; }
+.sources li { margin-bottom: 6px; }

@@ -193,7 +193,7 @@ function heroActions(v) {
     (v.startFrom ? `<button data-act="start-from" data-at="${v.startFrom}">Start from ${fmtTime(v.startFrom)}</button>` : '');
 }
 
-let lastActionsKey = null, lastAria = null;
+let lastActionsKey = null, lastAria = null, lastMetabKey = null;
 function tick() {
   const now = Date.now();
   if (L.localDate(now) !== S.renderedDay) return render();
@@ -208,6 +208,7 @@ function tick() {
   $('#ring-detail').textContent = v.detail;
   if (v.aria !== lastAria) { $('#ring').setAttribute('aria-label', v.aria); lastAria = v.aria; }
   if (v.key !== lastActionsKey) { $('#hero-actions').innerHTML = heroActions(v); lastActionsKey = v.key; }
+  updateMetab(now);
   const nowMark = $('#daybar-now');
   if (nowMark) nowMark.setAttribute('x', String(dayFrac(now) * 1000 - 3));
 }
@@ -217,12 +218,68 @@ function startTick() {
   clearInterval(tickTimer);
   tickTimer = null;
   if (S.tab !== 'today' || document.hidden) return;
-  lastActionsKey = lastAria = null;
+  lastActionsKey = lastAria = lastMetabKey = null;
   tick();
   tickTimer = setInterval(tick, 1000);
 }
 
 const dayFrac = (ms) => { const d = new Date(ms); return (d.getHours() * 60 + d.getMinutes()) / 1440; };
+
+// ---------- body status (metabolic stages) ----------
+function metabHtml(now) {
+  const from = L.metabolicClockStart(now, S.active, S.meals);
+  if (from === null) return '<p class="empty">Log a meal or start a fast to see what your body is likely doing.</p>';
+  const el = now - from;
+  const m = L.metabolicStage(el);
+  const n = L.METABOLIC_STAGES.length;
+  const seg = 1000 / n;
+  const bars = L.METABOLIC_STAGES.map((st, i) => {
+    const x = i * seg + 2, w = seg - 4;
+    let p = i < m.index ? 1 : i > m.index ? 0 : m.next ? (el / HOUR - st.fromH) / (m.next.fromH - st.fromH) : 1;
+    p = Math.max(0, Math.min(1, p));
+    return `<rect class="seg" x="${x}" y="0" width="${w}" height="10" rx="5"/>` +
+      (p > 0 ? `<rect class="seg-fill ${i === m.index ? 'now' : ''}" x="${x}" y="0" width="${Math.max(10, w * p)}" height="10" rx="5"/>` : '');
+  }).join('');
+  const marks = L.METABOLIC_STAGES.map((st) => `<span>${st.fromH}h</span>`).join('');
+  return `
+    <div class="stage-now">
+      <div class="grow"><div class="stage-name">${esc(m.stage.name)}</div>
+        <div class="small muted">${L.fmtDur(el)} since ${S.active && from === S.active.startAt ? 'your fast started' : 'you last ate'}</div></div>
+      <span class="badge ev-${m.stage.evidence}">${esc(L.EVIDENCE[m.stage.evidence])}</span>
+    </div>
+    <svg class="chart stage-track" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">${bars}</svg>
+    <div class="stage-marks" aria-hidden="true">${marks}</div>
+    <p>${esc(m.stage.detail)}</p>
+    <p class="small muted" id="metab-next">${m.next ? `Next: ${esc(m.next.name)} in about ${L.fmtDur(m.msToNext)}` : 'This is the last stage shown.'}</p>`;
+}
+
+function updateMetab(now) {
+  const box = $('#metab');
+  if (!box) return;
+  const from = L.metabolicClockStart(now, S.active, S.meals);
+  const key = from === null ? 'none' : `${from}:${L.metabolicStage(now - from).index}:${Math.floor((now - from) / MIN)}`;
+  if (key !== lastMetabKey) { box.innerHTML = metabHtml(now); lastMetabKey = key; }
+}
+
+function openMetabInfo() {
+  openSheet(`<form>${sheetHead('About the stages')}
+    <p class="muted small">General information, not medical advice. Times are typical for adults without diabetes, counted from your
+      last meal or the start of your fast, whichever is later. Drinks only count if they have calories. Real timings vary with what
+      you ate, how active you are and how used to fasting you are.</p>
+    <ol class="stages">${L.METABOLIC_STAGES.map((st, i) => {
+      const next = L.METABOLIC_STAGES[i + 1];
+      return `<li><div class="row"><strong>${esc(st.name)}</strong><span class="muted small">${st.fromH}h${next ? `–${next.fromH}h` : '+'}</span>
+        <span class="badge ev-${st.evidence}">${esc(L.EVIDENCE[st.evidence])}</span></div><p class="small">${esc(st.detail)}</p></li>`;
+    }).join('')}</ol>
+    <h3>Sources</h3>
+    <ul class="small muted sources">
+      <li>Blood sugar after meals: reviews of continuous glucose monitoring in people without diabetes (e.g. Jarvis et al.) report a peak about 1 hour after eating and a return to baseline within 2–3 hours; Wyatt et al., Nature Metabolism 2021, on dips 2–3 hours after meals.</li>
+      <li>Glycogen and ketones: estimates of liver glycogen use vary from about 10 to 24 hours; blood ketones (beta-hydroxybutyrate) rise gradually over 12–36 hour fasts in human studies.</li>
+      <li>Autophagy: Bagherniya et al., Ageing Research Reviews 2018 (mostly animal and cell evidence); a 2025 review in Biochemical Society Transactions found no definitive human evidence of whether or when prolonged fasting increases autophagy.</li>
+    </ul>
+    <div class="actions"><button type="button" class="primary" data-act="close-sheet">Close</button></div>
+  </form>`, null);
+}
 
 // ---------- views ----------
 function viewToday() {
@@ -244,6 +301,11 @@ function viewToday() {
       <div class="centre" aria-hidden="true"><div class="label" id="ring-label"></div><div class="clock" id="ring-clock"></div><div class="detail" id="ring-detail"></div></div>
     </div>
     <div class="row" id="hero-actions"></div>
+  </div></section>
+
+  <section class="section"><div class="wrap">
+    <div class="head"><h2>Body status</h2><button class="ghost" data-act="metab-info">About the stages</button></div>
+    <div id="metab"></div>
   </div></section>
 
   <section class="section"><div class="wrap">
@@ -358,7 +420,7 @@ function fastItem(f) {
     <div class="grow">
       <div class="row"><strong class="num">${L.fmtDur(d)}</strong>
         <span class="badge ${met ? 'met' : ''}">${met ? `${f.goalHours}h goal met` : `${L.fmtDur(goal - d)} short of ${f.goalHours}h`}</span></div>
-      <div class="meta">${esc(fmtWhen(f.startAt))} → ${esc(fmtWhen(f.endAt))}</div>
+      <div class="meta">${esc(fmtWhen(f.startAt))} → ${esc(fmtWhen(f.endAt))} · reached ${esc(L.metabolicStage(d).stage.name)}</div>
     </div>
     <button class="ghost" data-act="edit-past" data-id="${esc(f.id)}">Edit<span class="sr-only"> fast ending ${esc(fmtWhen(f.endAt))}</span></button>
     <button class="ghost danger" data-act="del-fast" data-id="${esc(f.id)}">Delete<span class="sr-only"> fast ending ${esc(fmtWhen(f.endAt))}</span></button>
@@ -925,6 +987,7 @@ const ACTIONS = {
   'import-replace': (b) => { if (confirmTap(b)) applyImport('replace'); },
   'delete-all': () => openDeleteAll(),
   'close-sheet': () => closeSheet(),
+  'metab-info': () => openMetabInfo(),
 };
 
 function updateWater() {

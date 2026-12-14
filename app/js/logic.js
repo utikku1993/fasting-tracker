@@ -310,3 +310,61 @@ export function makeIcs({ uid, start, title, body, daily = false, now = Date.now
     'END:VEVENT', 'END:VCALENDAR', '',
   ].join('\r\n');
 }
+
+// ---------- metabolic stages ----------
+// Typical timings for adults without diabetes, counted from the last meal. They vary with what was
+// eaten, activity and fasting experience. `evidence` says how firm each one is.
+export const EVIDENCE = {
+  strong: 'Well established',
+  typical: 'Typical, varies a lot',
+  weak: 'Uncertain in humans',
+};
+export const METABOLIC_STAGES = [
+  {
+    id: 'rising', fromH: 0, name: 'Blood sugar rising', evidence: 'strong',
+    detail: 'Your meal is being digested. Blood sugar usually peaks about an hour after eating, and insulin rises to move that sugar into your cells.',
+  },
+  {
+    id: 'falling', fromH: 1, name: 'Blood sugar falling', evidence: 'strong',
+    detail: 'Insulin is bringing blood sugar back down. In people without diabetes it is usually back to its starting level within 2–3 hours, sometimes dipping a little below.',
+  },
+  {
+    id: 'steady', fromH: 3, name: 'Blood sugar steady', evidence: 'strong',
+    detail: 'Digestion is mostly done and insulin is low. Your liver releases stored sugar (glycogen) to keep blood sugar normal, and your body starts using more fat.',
+  },
+  {
+    id: 'fat', fromH: 10, name: 'Fat burning', evidence: 'typical',
+    detail: 'Liver glycogen is running low (estimates range from about 10 to 24 hours), so a growing share of your energy comes from stored fat.',
+  },
+  {
+    id: 'ketosis', fromH: 16, name: 'Ketosis', evidence: 'typical',
+    detail: 'Your liver turns fat into ketones for fuel. Small amounts usually appear in the blood after 12–16 hours and keep rising the longer you fast.',
+  },
+  {
+    id: 'autophagy', fromH: 24, name: 'Autophagy (possible)', evidence: 'weak',
+    detail: 'Autophagy is how cells break down and recycle their own parts. In animals, fasting for 24–72 hours increases it. In people, it is not known when or whether it rises; some estimates say 2–4 days.',
+  },
+];
+
+/** Stage for a time since the last meal. Returns { index, stage, next, msToNext } (next is null for the last stage). */
+export function metabolicStage(elapsedMs) {
+  const h = Math.max(0, elapsedMs) / HOUR;
+  let index = 0;
+  for (let i = 0; i < METABOLIC_STAGES.length; i++) if (h >= METABOLIC_STAGES[i].fromH) index = i;
+  const stage = METABOLIC_STAGES[index];
+  const next = METABOLIC_STAGES[index + 1] || null;
+  return { index, stage, next, msToNext: next ? next.fromH * HOUR - Math.max(0, elapsedMs) : null };
+}
+
+/** Body status is counted from the later of the fast's start and the last meal before now.
+ *  Drinks count only if they have calories. Returns epoch ms or null when there is nothing to count from. */
+export function metabolicClockStart(now, active, meals) {
+  let last = null;
+  for (const m of meals) {
+    if (m.eatenAt > now) continue;
+    if (m.type === 'Drink' && !(m.kcal > 0)) continue;
+    if (last === null || m.eatenAt > last) last = m.eatenAt;
+  }
+  if (active) return last !== null && last > active.startAt ? last : active.startAt;
+  return last;
+}

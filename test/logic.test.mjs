@@ -196,3 +196,34 @@ test('calendar file has an alarm and daily repeat', () => {
   assert.match(ics, /DTSTART:20261215T200000\r\n/);
   assert.match(ics, /BEGIN:VALARM/);
 });
+
+test('metabolic stages by hours since last meal', () => {
+  const name = (h) => L.metabolicStage(h * H).stage.id;
+  assert.equal(name(0), 'rising');
+  assert.equal(name(0.5), 'rising');
+  assert.equal(name(1), 'falling');
+  assert.equal(name(5), 'steady');
+  assert.equal(name(12), 'fat');
+  assert.equal(name(17), 'ketosis');
+  assert.equal(name(30), 'autophagy');
+  assert.equal(name(-1), 'rising');
+  const s = L.metabolicStage(14.5 * H);
+  assert.equal(s.next.id, 'ketosis');
+  assert.equal(s.msToNext, 1.5 * H);
+  assert.equal(L.metabolicStage(40 * H).next, null);
+  // stages are in order and start at zero
+  assert.equal(L.METABOLIC_STAGES[0].fromH, 0);
+  L.METABOLIC_STAGES.slice(1).forEach((st, i) => assert.ok(st.fromH > L.METABOLIC_STAGES[i].fromH));
+});
+
+test('metabolic clock counts from the later of fast start and last caloric meal', () => {
+  const now = 100 * H;
+  const meal = (t, type = 'Dinner', kcal = null) => ({ eatenAt: t * H, type, kcal });
+  assert.equal(L.metabolicClockStart(now, null, []), null);
+  assert.equal(L.metabolicClockStart(now, null, [meal(90), meal(95)]), 95 * H);
+  assert.equal(L.metabolicClockStart(now, null, [meal(90), meal(120)]), 90 * H); // future meal ignored
+  assert.equal(L.metabolicClockStart(now, null, [meal(90), meal(96, 'Drink')]), 90 * H); // zero-calorie drink
+  assert.equal(L.metabolicClockStart(now, null, [meal(90), meal(96, 'Drink', 120)]), 96 * H);
+  assert.equal(L.metabolicClockStart(now, { startAt: 92 * H, goalHours: 16 }, [meal(90)]), 92 * H);
+  assert.equal(L.metabolicClockStart(now, { startAt: 92 * H, goalHours: 16 }, [meal(90), meal(97)]), 97 * H);
+});
