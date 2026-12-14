@@ -1,0 +1,12 @@
+{
+  "name": "fasting-tracker",
+  "private": true,
+  "type": "module",
+  "description": "Offline-only intermittent fasting tracker PWA. No dependencies.",
+  "scripts": {
+    "test": "TZ=Europe/London node --test test/*.test.mjs",
+    "check": "node tools/check.mjs",
+    "icons": "node tools/make-icons.mjs",
+    "serve": "node tools/serve.mjs 8080"
+  }
+}
