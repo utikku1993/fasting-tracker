@@ -3,7 +3,7 @@
 import { endActiveFast, startFast, kvGet } from './js/db.js';
 import { normalizeSettings, fmtDur, fastDuration } from './js/logic.js';
 
-const VERSION = 'ft-v4';
+const VERSION = 'ft-v5'; // keep in step with APP_VERSION in js/logic.js (npm run check enforces it)
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/logic.js', 'js/db.js', 'fonts/Outfit.ttf',
@@ -11,7 +11,13 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)));
+  // cache: 'reload' skips the browser's HTTP cache, so a new version never stores old files.
+  // skipWaiting lets the new version take over at once instead of waiting for every window to close.
+  e.waitUntil((async () => {
+    const c = await caches.open(VERSION);
+    await c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {

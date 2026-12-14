@@ -577,6 +577,7 @@ function viewPlan() {
     </div>
     <input type="file" id="import-file" accept="application/json,.json" class="sr-only" tabindex="-1" aria-hidden="true">
     <p class="muted">Your data never leaves this phone unless you export it.</p>
+    <p class="muted small">Version ${L.APP_VERSION}</p>
   </div></section>`;
 }
 
@@ -1127,7 +1128,18 @@ async function boot() {
   go(location.hash.slice(1) || 'today');
   armReminder();
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js', { type: 'module' }).catch(() => {});
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloadPending = false;
+    const reloadNow = () => { if (!sheet().open) location.reload(); else reloadPending = true; };
+    // A new version took over: reload so the page runs the new code. Waits if a sheet is open.
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadNow(); });
+    sheet().addEventListener('close', () => { if (reloadPending) location.reload(); });
+    navigator.serviceWorker.register('sw.js', { type: 'module', updateViaCache: 'none' })
+      .then((reg) => {
+        // Check for a new version whenever the app comes back to the foreground.
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+      })
+      .catch(() => {});
     navigator.serviceWorker.addEventListener('message', async (e) => {
       if (e.data?.type === 'data-changed') { await load(); armReminder(); render(); }
       if (e.data?.type === 'go') go(e.data.tab);

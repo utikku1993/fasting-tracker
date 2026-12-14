@@ -1,6 +1,7 @@
 // Pure functions: schedule maths, stats, units, formatting, import validation.
 // No DOM and no storage here, so everything can be unit-tested in Node.
 
+export const APP_VERSION = 5;
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
 export const SCHEMA_VERSION = 1;

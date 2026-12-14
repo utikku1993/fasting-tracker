@@ -36,5 +36,9 @@ for (const f of files) {
   if (r !== 'sw.js' && !/OFL\.txt$/.test(r) && !list.includes(r)) bad(`${r} is not in the service worker cache list`);
 }
 
+const appVer = readFileSync(join(root, 'js/logic.js'), 'utf8').match(/APP_VERSION = (\d+)/)?.[1];
+const swVer = sw.match(/const VERSION = 'ft-v(\d+)'/)?.[1];
+if (!appVer || appVer !== swVer) bad(`APP_VERSION (${appVer}) and sw.js VERSION (ft-v${swVer}) must match`);
+
 if (fail) process.exit(1);
 console.log('checks passed');
