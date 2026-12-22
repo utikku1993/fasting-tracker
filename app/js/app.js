@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import * as DB from './db.js';
+import * as R from './run.js';
 
 const { HOUR, MIN } = L;
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -41,6 +42,10 @@ const S = {
   dayLogDate: L.localDate(Date.now()),
   histLimit: 50,
   renderedDay: null,
+  runs: [],
+  runPlan: null,
+  runPrefs: R.normalizeRunPrefs(null),
+  runPlanPick: 'c25k',
 };
 
 async function load() {
@@ -51,6 +56,10 @@ async function load() {
   S.meals = d.meals;
   S.days = new Map(d.days.map((x) => [x.localDate, x]));
   S.lastExportAt = d.lastExportAt;
+  S.runs = d.runs;
+  S.runPlan = R.normalizeRunPlan(d.runPlan);
+  S.runPrefs = R.normalizeRunPrefs(d.runPrefs);
+  W.stored = d.activeWorkout;
 }
 
 const dayRec = (ds) => S.days.get(ds) || { localDate: ds, waterMl: 0, weightKg: null };
@@ -581,7 +590,139 @@ function viewPlan() {
   </div></section>`;
 }
 
-const VIEWS = { today: viewToday, history: viewHistory, weight: viewWeight, plan: viewPlan };
+// ---------- run tab ----------
+function viewRun() {
+  const plan = S.runPlan && R.RUN_PLANS[S.runPlan.planId];
+  const recent = [...S.runs].sort((a, b) => b.startedAt - a.startedAt).slice(0, 15);
+  const c = S.runPrefs.custom;
+  const prefs = S.runPrefs;
+  return `
+  <div class="wrap title"><h1>Run</h1></div>
+  ${plan ? viewRunPlan(plan) : viewRunChoose()}
+
+  <section class="section"><div class="wrap">
+    <div class="head"><h2>Interval timer</h2></div>
+    <div class="row" role="group" aria-label="Presets">
+      <button class="chip" data-act="ci-preset" data-v="300,60,90,8,300">Run 1 / walk 1½ × 8</button>
+      <button class="chip" data-act="ci-preset" data-v="300,30,30,10,300">30/30 × 10</button>
+      <button class="chip" data-act="ci-preset" data-v="0,20,10,8,0">Tabata 20/10 × 8</button>
+    </div>
+    <form data-form="intervals" class="top-gap">
+      <div class="field-row">
+        <div class="field"><label for="ci-work">Work (seconds)</label><input id="ci-work" name="work" type="number" inputmode="numeric" min="5" max="3600" step="5" value="${c.work}"></div>
+        <div class="field"><label for="ci-rest">Rest (seconds)</label><input id="ci-rest" name="rest" type="number" inputmode="numeric" min="0" max="3600" step="5" value="${c.rest}"></div>
+        <div class="field"><label for="ci-rounds">Rounds</label><input id="ci-rounds" name="rounds" type="number" inputmode="numeric" min="1" max="50" step="1" value="${c.rounds}"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="ci-warm">Warm-up (minutes)</label><input id="ci-warm" name="warmup" type="number" inputmode="numeric" min="0" max="30" step="1" value="${c.warmup / 60}"></div>
+        <div class="field"><label for="ci-cool">Cool-down (minutes)</label><input id="ci-cool" name="cooldown" type="number" inputmode="numeric" min="0" max="30" step="1" value="${c.cooldown / 60}"></div>
+      </div>
+      <p class="small muted" id="ci-total">${esc(intervalTotalText(c))}</p>
+      <button class="primary" type="submit">Start intervals</button>
+    </form>
+  </div></section>
+
+  <section class="section"><div class="wrap">
+    <div class="head"><h2>Cues</h2></div>
+    <label class="check"><input type="radio" name="cueMode" value="screen" ${prefs.cueMode === 'screen' ? 'checked' : ''}>
+      <span><strong>Keep the screen on</strong><br><span class="small muted">Beeps, voice and vibration. Works alongside your music. Cues stop if the screen turns off.</span></span></label>
+    <label class="check"><input type="radio" name="cueMode" value="audio" ${prefs.cueMode === 'audio' ? 'checked' : ''}>
+      <span><strong>Screen off: play a cue track</strong><br><span class="small muted">Beeps keep playing with the phone locked in your pocket. Android pauses other music while it plays.</span></span></label>
+    <label class="switch"><span>Spoken cues ("Run, 3 minutes")<br><span class="small muted">Screen-on mode, using your phone's built-in voice</span></span><input type="checkbox" id="rp-voice" ${prefs.voice ? 'checked' : ''}></label>
+    <p class="small muted">Beeps: three rising = run or work, two falling = walk or rest, three ticks = 3-2-1.</p>
+  </div></section>
+
+  <section class="section"><div class="wrap">
+    <div class="head"><h2>Recent runs</h2></div>
+    ${recent.length ? `<ul class="list">${recent.map((r) => `<li>
+      <div class="grow"><strong>${esc(r.title)}</strong>
+        <div class="meta">${esc(fmtWhen(r.startedAt))} · ${R.fmtSecs(r.activeSecs)} ${r.planId ? 'running' : 'work'} · ${r.completed ? 'completed' : 'ended early'}</div></div>
+      <button class="ghost danger" data-act="del-run" data-id="${esc(r.id)}">Delete<span class="sr-only"> ${esc(r.title)}</span></button>
+    </li>`).join('')}</ul>` : '<p class="empty">No runs yet.</p>'}
+  </div></section>`;
+}
+
+function intervalTotalText(c) {
+  const segs = R.intervalSegments(c);
+  return `Total ${R.fmtSecs(R.totalSecs(segs))}, with ${R.fmtSecs(R.activeSecs(segs))} of work.`;
+}
+
+function viewRunChoose() {
+  const today = L.localDate(Date.now());
+  return `<section class="section"><div class="wrap">
+    <div class="head"><h2>Choose a programme</h2></div>
+    <p class="muted">Each session loads into the timer with a 5-minute warm-up walk and a 5-minute cool-down walk. Pick the one that matches what you can do today.</p>
+    <form data-form="start-plan">
+      <fieldset class="plans"><legend class="sr-only">Programme</legend>
+        ${Object.values(R.RUN_PLANS).map((pl) => `<label class="plan-card"><input type="radio" name="plan" value="${pl.id}" ${S.runPlanPick === pl.id ? 'checked' : ''}>
+          <span><strong>${esc(pl.name)}</strong> <span class="small muted">${pl.weeks} weeks · ${pl.perWeek} runs a week</span>
+          <span class="small muted">${esc(pl.who)}</span><span class="small">${esc(pl.goal)}</span></span></label>`).join('')}
+      </fieldset>
+      <div class="row bottom">
+        <div class="grow"><label for="rp-start">First run</label><input id="rp-start" name="start" type="date" min="${today}" value="${today}"></div>
+        <button class="primary" type="submit">Start programme</button>
+      </div>
+    </form>
+    <p class="note small">If a week feels too hard, repeat it before moving on. If you have a heart condition, chest pain, dizziness or
+      another health concern, check with a doctor before starting.</p>
+  </div></section>`;
+}
+
+function viewRunPlan(plan) {
+  const now = Date.now(), today = L.localDate(now);
+  const start = S.runPlan.startDate;
+  const doneSet = new Set(S.runs.filter((r) => r.completed && r.planId === plan.id).map((r) => r.sessionIdx));
+  const next = R.nextSessionIndex(plan.id, S.runs);
+  const todayIdx = R.sessionOnDate(plan, start, today);
+  const n = plan.sessions.length;
+  // What to offer: today's session if it isn't done, otherwise the first session not done yet.
+  const pick = todayIdx >= 0 && !doneSet.has(todayIdx) ? todayIdx : next;
+  let status;
+  if (today < start) status = `Starts ${fmtDay(start)}.`;
+  else if (todayIdx >= 0 && doneSet.has(todayIdx)) status = "Today's run is done. Rest up.";
+  else if (todayIdx >= 0) status = 'Today is a run day.';
+  else status = 'Today is a rest day. Rest is part of the plan.';
+  if (todayIdx >= 0 && next < todayIdx) status += ` You're ${todayIdx - next} session${todayIdx - next === 1 ? '' : 's'} behind: do today's, or catch up below.`;
+  let card;
+  if (pick < n) {
+    const sess = plan.sessions[pick], segs = R.sessionSegments(sess);
+    const isToday = pick === todayIdx;
+    card = `<div class="next-card">
+      <div class="small">${esc(status)}</div>
+      <div class="small top-gap">${isToday ? 'Today' : `Next · planned for ${esc(fmtDay(R.sessionDate(plan, start, pick)))}`}</div>
+      <h3 class="next-title">${esc(R.sessionTitle(plan, pick))}${sess.race ? ' · Race day' : ''}</h3>
+      <p>${esc(sess.label)}</p>
+      <p class="small">About ${Math.round(R.totalSecs(segs) / 60)} min including the walks.${sess.note ? ` ${esc(sess.note)}` : ''}</p>
+      <button class="primary" data-act="start-session" data-i="${pick}">Start in timer</button>
+    </div>`;
+  } else {
+    card = `<div class="next-card"><h3 class="next-title">Programme complete</h3><p>You've done all ${n} sessions. Well done.</p>
+      <p class="small">Try the next programme up from Change programme below.</p></div>`;
+  }
+  const weeks = Array.from({ length: plan.weeks }, (_, w) => `<li class="week"><h3>Week ${w + 1}</h3><ul class="list">${Array.from({ length: plan.perWeek }, (_, k) => {
+    const i = w * plan.perWeek + k, sess = plan.sessions[i], done = doneSet.has(i), date = R.sessionDate(plan, start, i);
+    return `<li class="${i === pick ? 'is-next' : ''}">
+      <span class="tick ${done ? 'done' : ''}" aria-hidden="true">${done ? '✓' : ''}</span>
+      <div class="grow"><div><strong>Run ${k + 1}</strong>${sess.race ? ' · Race day' : ''} <span class="muted small">${esc(fmtDay(date))}</span>
+        <span class="sr-only">${done ? ', done' : ', not done'}</span></div>
+        <div class="meta">${esc(sess.label)}</div></div>
+      <button class="ghost" data-act="start-session" data-i="${i}">${done ? 'Redo' : 'Start'}<span class="sr-only"> ${esc(R.sessionTitle(plan, i))}</span></button>
+    </li>`;
+  }).join('')}</ul></li>`).join('');
+  return `<section class="section"><div class="wrap">
+    <div class="head"><h2>${esc(plan.name)}</h2><span class="muted small">${doneSet.size} of ${n} done · finishes ${esc(fmtDay(R.sessionDate(plan, start, n - 1)))}</span></div>
+    <progress class="plan-progress" max="${n}" value="${doneSet.size}" aria-label="Programme progress"></progress>
+    ${card}
+  </div></section>
+  <section class="section"><div class="wrap">
+    <div class="head"><h2>All sessions</h2></div>
+    <ol class="weeks">${weeks}</ol>
+    <p class="small muted">Dates are a guide. Missed a run? Do the next one; the programme waits for you.</p>
+    <button class="danger" data-act="stop-plan">Change programme</button>
+  </div></section>`;
+}
+
+const VIEWS = { today: viewToday, history: viewHistory, weight: viewWeight, run: viewRun, plan: viewPlan };
 
 function render(opts = {}) {
   const screen = $('#screen');
@@ -759,6 +900,9 @@ function exportPayload() {
     fasts: [...S.fasts].sort((a, b) => a.startAt - b.startAt),
     meals: [...S.meals].sort((a, b) => a.eatenAt - b.eatenAt),
     days: [...S.days.values()].sort((a, b) => (a.localDate < b.localDate ? -1 : 1)),
+    runs: [...S.runs].sort((a, b) => a.startedAt - b.startedAt),
+    runPlan: S.runPlan,
+    runPrefs: S.runPrefs,
   };
 }
 
@@ -798,6 +942,8 @@ async function doExportCsv() {
     rows.push(['fast', L.localDate(f.endAt), iso(f.startAt), iso(f.endAt), (L.fastDuration(f) / HOUR).toFixed(2), f.goalHours, '', '', '', '', '', '']);
   for (const m of [...S.meals].sort((a, b) => a.eatenAt - b.eatenAt))
     rows.push(['meal', m.localDate, iso(m.eatenAt), '', '', '', m.name, m.type, m.kcal, m.note, '', '']);
+  for (const r of [...S.runs].sort((a, b) => a.startedAt - b.startedAt))
+    rows.push(['run', L.localDate(r.startedAt), iso(r.startedAt), iso(r.endedAt), (r.activeSecs / 3600).toFixed(2), '', r.title, '', '', r.completed ? 'completed' : 'ended early', '', '']);
   for (const d of [...S.days.values()].sort((a, b) => (a.localDate < b.localDate ? -1 : 1)))
     rows.push(['day', d.localDate, '', '', '', '', '', '', '', '', d.weightKg, d.waterMl]);
   await saveFile(`fasting-tracker-${L.localDate(Date.now())}.csv`, rows.map((r) => r.map(q).join(',')).join('\r\n'), 'text/csv');
@@ -817,7 +963,7 @@ async function onImportFile(file) {
   const c = v.counts;
   openSheet(`<form>${sheetHead('Import data')}
     <p>The file contains:</p>
-    <div class="tiles">${tile('Fasts', nf0.format(c.fasts))}${tile('Meals', nf0.format(c.meals))}${tile('Weigh-ins', nf0.format(c.weighIns))}${tile('Days with water', nf0.format(c.waterDays))}</div>
+    <div class="tiles">${tile('Fasts', nf0.format(c.fasts))}${tile('Meals', nf0.format(c.meals))}${tile('Weigh-ins', nf0.format(c.weighIns))}${tile('Days with water', nf0.format(c.waterDays))}${tile('Runs', nf0.format(c.runs))}</div>
     <p class="muted small"><strong>Replace all</strong> deletes what's on this phone and uses the file, settings included.
       <strong>Merge</strong> adds records from the file that aren't here yet and keeps your settings.</p>
     <div class="actions">
@@ -835,12 +981,15 @@ async function applyImport(mode) {
   pendingImport = null;
   let added = 0;
   if (mode === 'replace') {
-    await DB.write(['fasts', 'meals', 'days', 'kv'], (s) => {
-      s.fasts.clear(); s.meals.clear(); s.days.clear();
+    await DB.write(['fasts', 'meals', 'days', 'runs', 'kv'], (s) => {
+      s.fasts.clear(); s.meals.clear(); s.days.clear(); s.runs.clear();
       data.fasts.forEach((f) => s.fasts.put(f));
       data.meals.forEach((m) => s.meals.put(m));
       data.days.forEach((d) => s.days.put(d));
+      data.runs.forEach((r) => s.runs.put(r));
       s.kv.put(data.settings, 'settings');
+      s.kv.put(data.runPrefs, 'runPrefs');
+      if (data.runPlan) s.kv.put(data.runPlan, 'runPlan'); else s.kv.delete('runPlan');
       if (data.activeFast) s.kv.put(data.activeFast, 'activeFast'); else s.kv.delete('activeFast');
     });
   } else {
@@ -848,9 +997,12 @@ async function applyImport(mode) {
     const nf = data.fasts.filter((f) => !fids.has(f.id));
     const nm = data.meals.filter((m) => !mids.has(m.id));
     const nd = data.days.filter((d) => !S.days.has(d.localDate));
-    added = nf.length + nm.length + nd.length;
-    await DB.write(['fasts', 'meals', 'days'], (s) => {
-      nf.forEach((f) => s.fasts.put(f)); nm.forEach((m) => s.meals.put(m)); nd.forEach((d) => s.days.put(d));
+    const rids = new Set(S.runs.map((r) => r.id));
+    const nr = data.runs.filter((r) => !rids.has(r.id));
+    added = nf.length + nm.length + nd.length + nr.length;
+    await DB.write(['fasts', 'meals', 'days', 'runs', 'kv'], (s) => {
+      nf.forEach((f) => s.fasts.put(f)); nm.forEach((m) => s.meals.put(m)); nd.forEach((d) => s.days.put(d)); nr.forEach((r) => s.runs.put(r));
+      if (!S.runPlan && data.runPlan) s.kv.put(data.runPlan, 'runPlan');
     });
   }
   await load();
@@ -861,14 +1013,15 @@ async function applyImport(mode) {
 
 function openDeleteAll() {
   openSheet(`<form novalidate>${sheetHead('Delete all data')}
-    <p>This deletes every fast, meal, water and weight entry and your settings on this phone. It can't be undone.
+    <p>This deletes every fast, meal, water, weight and run entry and your settings on this phone. It can't be undone.
       Export first if you want a copy.</p>
     <div class="field"><label for="del-confirm">Type DELETE to confirm</label><input id="del-confirm" name="c" autocomplete="off" autocapitalize="characters"></div>
     <p class="error" id="sheet-error" role="alert"></p>
     <div class="actions"><button type="button" data-act="close-sheet">Cancel</button><button class="primary" type="submit" id="del-go" disabled>Delete everything</button></div>
   </form>`, async (fd) => {
     if (String(fd.get('c')).trim() !== 'DELETE') return sheetError('Type DELETE in capitals.');
-    await DB.write(['fasts', 'meals', 'days', 'kv'], (s) => { s.fasts.clear(); s.meals.clear(); s.days.clear(); s.kv.clear(); });
+    await DB.write(['fasts', 'meals', 'days', 'runs', 'kv'], (s) => { s.fasts.clear(); s.meals.clear(); s.days.clear(); s.runs.clear(); s.kv.clear(); });
+    stopWorkoutUi();
     await cancelNotifications();
     await load();
     closeSheet();
@@ -988,6 +1141,36 @@ const ACTIONS = {
   'import-replace': (b) => { if (confirmTap(b)) applyImport('replace'); },
   'delete-all': () => openDeleteAll(),
   'close-sheet': () => closeSheet(),
+  'start-session': (b) => {
+    const plan = R.RUN_PLANS[S.runPlan?.planId];
+    const i = Number(b.dataset.i);
+    if (!plan || !plan.sessions[i]) return;
+    startWorkout({ title: `${plan.name} · ${R.sessionTitle(plan, i)}`, segs: R.sessionSegments(plan.sessions[i]), planId: plan.id, sessionIdx: i });
+  },
+  'stop-plan': async (b) => {
+    if (!confirmTap(b)) return;
+    S.runPlan = null;
+    await DB.kvSet('runPlan', null);
+    changed('Programme stopped. Your run history is kept.');
+  },
+  'ci-preset': async (b) => {
+    const [warmup, work, rest, rounds, cooldown] = b.dataset.v.split(',').map(Number);
+    S.runPrefs = R.normalizeRunPrefs({ ...S.runPrefs, custom: { warmup, work, rest, rounds, cooldown } });
+    await DB.kvSet('runPrefs', S.runPrefs);
+    render();
+  },
+  'del-run': async (b) => {
+    if (!confirmTap(b)) return;
+    await DB.write(['runs'], (s) => s.runs.delete(b.dataset.id));
+    S.runs = S.runs.filter((r) => r.id !== b.dataset.id);
+    changed('Run deleted');
+  },
+  'wo-pause': () => pauseWorkout(),
+  'wo-resume': () => resumeWorkout(),
+  'wo-skip': () => skipSegment(),
+  'wo-end': (b) => { if (confirmTap(b)) finishWorkout(false); },
+  'wo-mark-done': () => markLastRunDone(),
+  'wo-close': () => closeWorkout(),
   'metab-info': () => openMetabInfo(),
 };
 
@@ -1048,6 +1231,25 @@ document.addEventListener('submit', (e) => {
       await setWeight(ds, kg);
       requestPersistence();
       changed(kg === null ? 'Weight cleared' : 'Weight saved');
+    } else if (kind === 'start-plan') {
+      const planId = String(fd.get('plan') || '');
+      const start = String(fd.get('start') || '');
+      if (!R.RUN_PLANS[planId]) return toast('Pick a programme first.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return toast('Pick the date of your first run.');
+      S.runPlan = { planId, startDate: start };
+      await DB.kvSet('runPlan', S.runPlan);
+      requestPersistence();
+      changed(`${R.RUN_PLANS[planId].name} starts ${fmtDay(start)}`);
+    } else if (kind === 'intervals') {
+      const n = (k) => Number(fd.get(k));
+      const c = { work: n('work'), rest: n('rest'), rounds: n('rounds'), warmup: n('warmup') * 60, cooldown: n('cooldown') * 60 };
+      const ok = Number.isInteger(c.work) && c.work >= 5 && c.work <= 3600 && Number.isInteger(c.rest) && c.rest >= 0 && c.rest <= 3600 &&
+        Number.isInteger(c.rounds) && c.rounds >= 1 && c.rounds <= 50 && Number.isInteger(c.warmup) && c.warmup >= 0 && c.warmup <= 1800 &&
+        Number.isInteger(c.cooldown) && c.cooldown >= 0 && c.cooldown <= 1800;
+      if (!ok) return toast('Use whole numbers: work 5–3600 s, rest 0–3600 s, 1–50 rounds, warm-up and cool-down 0–30 min.');
+      S.runPrefs = R.normalizeRunPrefs({ ...S.runPrefs, custom: c });
+      await DB.kvSet('runPrefs', S.runPrefs);
+      startWorkout({ title: `Intervals ${c.work}/${c.rest} × ${c.rounds}`, segs: R.intervalSegments(c), planId: null, sessionIdx: null });
     } else if (kind === 'goal-weight') {
       const kg = parseGoalKg(fd.get('w'));
       if (kg === null) return toast('Enter a goal weight first.');
@@ -1075,6 +1277,14 @@ document.addEventListener('change', (e) => {
     return;
   }
   if (t.dataset.remind) { run(toggleReminder, t); return; }
+  if (t.name === 'plan' && t.type === 'radio') { S.runPlanPick = t.value; return; }
+  if (t.name === 'cueMode' || t.id === 'rp-voice') {
+    run(async () => {
+      S.runPrefs = R.normalizeRunPrefs({ ...S.runPrefs, cueMode: t.name === 'cueMode' ? t.value : S.runPrefs.cueMode, voice: t.id === 'rp-voice' ? t.checked : S.runPrefs.voice });
+      await DB.kvSet('runPrefs', S.runPrefs);
+    });
+    return;
+  }
   const key = t.dataset.set;
   if (!key) return;
   run(async () => {
@@ -1095,9 +1305,15 @@ document.addEventListener('change', (e) => {
   });
 });
 
-// Live plan summary while typing.
+// Live plan summary and interval total while typing.
 document.addEventListener('input', (e) => {
   const t = e.target;
+  if (t.form?.dataset.form === 'intervals') {
+    const f = new FormData(t.form), n = (k) => Number(f.get(k));
+    const c = R.normalizeRunPrefs({ custom: { work: n('work'), rest: n('rest'), rounds: n('rounds'), warmup: n('warmup') * 60, cooldown: n('cooldown') * 60 } }).custom;
+    $('#ci-total').textContent = intervalTotalText(c);
+    return;
+  }
   if (S.tab !== 'plan' || !(t.dataset.set === 'fastHours' || t.dataset.set === 'eatWindowStart')) return;
   const draft = L.normalizeSettings({
     ...S.settings,
@@ -1113,11 +1329,291 @@ document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { clearInterval(tickTimer); return; }
   // The service worker may have ended or started a fast from a notification while we were away.
   await load();
+  if (W.active) { acquireWakeLock(); woTick(); }
   armReminder();
   if (!sheet().open) render(); else startTick();
 });
 
+// ---------- workout timer ----------
+// The stored workout { title, segs, planId, sessionIdx, startedAt, pausedAt, pausedMs } is the single source of
+// truth; everything on screen is worked out from timestamps, so it stays right if the app is killed and reopened.
+const W = { stored: null, active: null, timer: null, lastIndex: -1, lastTick: -1, halfSaid: -1, wakeLock: null, audio: null, audioUrl: null, ctx: null, lastRunId: null };
+const woDlg = () => $('#workout');
+
+async function startWorkout({ title, segs, planId, sessionIdx }) {
+  if (W.active) return toast('A workout is already running.');
+  closeSheet();
+  W.active = { title, segs, planId, sessionIdx, startedAt: Date.now(), pausedAt: null, pausedMs: 0 };
+  await DB.kvSet('activeWorkout', W.active);
+  requestPersistence();
+  unlockAudio();
+  openWorkoutUi();
+  startCues();
+}
+
+function resumeStoredWorkout() {
+  const w = W.stored;
+  W.stored = null;
+  if (!w || !Array.isArray(w.segs) || !w.segs.length) return;
+  W.active = w;
+  const total = R.totalSecs(w.segs);
+  if (R.workoutElapsed(w, Date.now()) >= total) { finishWorkout(true, w.startedAt + (w.pausedMs || 0) + total * 1000); return; }
+  // Sound needs a tap after a reload, so come back paused.
+  if (!w.pausedAt) { w.pausedAt = Date.now(); DB.kvSet('activeWorkout', w); }
+  openWorkoutUi();
+  toast('Workout restored. Tap Resume to carry on.');
+}
+
+function openWorkoutUi() {
+  const w = W.active;
+  W.lastIndex = -1; W.lastTick = -1; W.halfSaid = -1;
+  const d = woDlg();
+  d.innerHTML = `<div class="wo-wrap">
+    <div class="wo-head"><h2 id="wo-title" class="wo-title">${esc(w.title)}</h2></div>
+    <div class="wo-main" aria-live="polite">
+      <div class="wo-kind" id="wo-kind"></div>
+      <div class="wo-clock" id="wo-clock" role="timer"></div>
+      <div class="wo-next" id="wo-next"></div>
+    </div>
+    <div class="wo-foot">
+      <progress id="wo-prog" class="wo-prog" max="1" value="0" aria-label="Workout progress"></progress>
+      <div class="wo-stats"><span id="wo-count"></span><span id="wo-left"></span></div>
+      <div class="wo-actions" id="wo-actions"></div>
+    </div>
+  </div>`;
+  if (!d.open) d.showModal();
+  acquireWakeLock();
+  clearInterval(W.timer);
+  W.timer = setInterval(woTick, 250);
+  woTick();
+}
+
+function woActions() {
+  const paused = !!W.active?.pausedAt;
+  return `${paused ? '<button class="primary big" data-act="wo-resume">Resume</button>' : '<button class="primary big" data-act="wo-pause">Pause</button>'}
+    <button data-act="wo-skip">Skip</button><button class="danger" data-act="wo-end">End</button>`;
+}
+
+function woTick() {
+  const w = W.active;
+  if (!w || !$('#wo-clock')) return;
+  const el = R.workoutElapsed(w, Date.now());
+  const pos = R.timerPosition(w.segs, el);
+  if (pos.done) { finishWorkout(true); return; }
+  const seg = w.segs[pos.index], nxt = w.segs[pos.index + 1];
+  const d = woDlg();
+  d.dataset.kind = seg.kind;
+  d.dataset.paused = w.pausedAt ? '1' : '';
+  $('#wo-kind').textContent = w.pausedAt ? `Paused · ${R.KIND_LABEL[seg.kind]}` : R.KIND_LABEL[seg.kind];
+  $('#wo-clock').textContent = R.fmtSecs(pos.segLeft);
+  $('#wo-next').textContent = nxt ? `Next: ${R.KIND_LABEL[nxt.kind]} ${R.fmtSecs(nxt.secs)}` : 'Last one';
+  $('#wo-prog').value = el / pos.total;
+  const efforts = w.segs.map((x, i) => [x, i]).filter(([x]) => R.isEffort(x.kind));
+  const started = efforts.filter(([, i]) => i <= pos.index).length;
+  const effortName = efforts.some(([x]) => x.kind === 'work') ? 'Round' : 'Run';
+  $('#wo-count').textContent = efforts.length < 2 ? R.KIND_LABEL[seg.kind]
+    : R.isEffort(seg.kind) ? `${effortName} ${started} of ${efforts.length}`
+    : started ? `${started} of ${efforts.length} done` : `${efforts.length} to go`;
+  $('#wo-left').textContent = `${R.fmtSecs(pos.totalLeft)} left`;
+  const acts = woActions();
+  if ($('#wo-actions').dataset.paused !== String(!!w.pausedAt)) { $('#wo-actions').innerHTML = acts; $('#wo-actions').dataset.paused = String(!!w.pausedAt); }
+  if (w.pausedAt) return;
+  // Cues (screen-on mode; the audio track carries its own beeps).
+  if (pos.index !== W.lastIndex) {
+    if (W.lastIndex !== -1 || pos.segElapsed < 2) cueSegment(seg, pos.index === 0);
+    W.lastIndex = pos.index;
+    W.halfSaid = -1;
+  }
+  const sec = Math.ceil(pos.segLeft);
+  if (sec <= 3 && sec >= 1 && sec !== W.lastTick && seg.secs >= 10) { W.lastTick = sec; screenCue('tick'); }
+  if (R.isEffort(seg.kind) && seg.secs >= 240 && W.halfSaid !== pos.index && pos.segElapsed >= seg.secs / 2 && pos.segElapsed < seg.secs / 2 + 2) {
+    W.halfSaid = pos.index; say('Halfway');
+  }
+}
+
+async function pauseWorkout() {
+  const w = W.active;
+  if (!w || w.pausedAt) return;
+  w.pausedAt = Date.now();
+  await DB.kvSet('activeWorkout', w);
+  W.audio?.pause();
+  window.speechSynthesis?.cancel?.();
+  woTick();
+}
+async function resumeWorkout() {
+  const w = W.active;
+  if (!w || !w.pausedAt) return;
+  w.pausedMs = (w.pausedMs || 0) + (Date.now() - w.pausedAt);
+  w.pausedAt = null;
+  await DB.kvSet('activeWorkout', w);
+  unlockAudio();
+  W.lastIndex = -2; // announce the current part again
+  if (S.runPrefs.cueMode === 'audio') { if (!W.audio) startCues(); else syncAudio(true); }
+  acquireWakeLock();
+  woTick();
+}
+async function skipSegment() {
+  const w = W.active;
+  if (!w) return;
+  const pos = R.timerPosition(w.segs, R.workoutElapsed(w, Date.now()));
+  w.startedAt -= Math.ceil(pos.segLeft * 1000); // move the clock to the start of the next part
+  await DB.kvSet('activeWorkout', w);
+  syncAudio(!w.pausedAt);
+  woTick();
+}
+
+async function finishWorkout(completed, endedAtOverride) {
+  const w = W.active;
+  if (!w) return;
+  W.active = null;
+  stopCues();
+  clearInterval(W.timer);
+  const now = Date.now();
+  const total = R.totalSecs(w.segs);
+  const el = Math.min(total, R.workoutElapsed(w, endedAtOverride ?? now));
+  const endedAt = endedAtOverride ?? (w.pausedAt || now);
+  const keep = el >= 60;
+  const rec = { id: DB.newId(), startedAt: w.startedAt, endedAt: Math.max(endedAt, w.startedAt), title: w.title, planId: w.planId, sessionIdx: w.sessionIdx, completed, activeSecs: Math.round(R.activeSecs(w.segs, el)) };
+  await DB.write(['runs', 'kv'], (s) => { if (keep) s.runs.put(rec); s.kv.delete('activeWorkout'); });
+  if (keep) S.runs.push(rec);
+  W.lastRunId = keep ? rec.id : null;
+  if (completed) { screenCue('finish'); say(w.planId ? 'Session complete. Well done.' : 'Workout complete. Well done.'); vibrate([300, 100, 300, 100, 600]); }
+  releaseWakeLock();
+  const d = woDlg();
+  d.dataset.kind = 'done';
+  d.innerHTML = `<div class="wo-wrap"><div class="wo-main">
+      <h2 id="wo-title" class="wo-kind">${completed ? (w.planId ? 'Session complete' : 'Workout complete') : 'Ended early'}</h2>
+      <p class="wo-sub">${esc(w.title)}</p>
+      ${keep ? `<p class="wo-sub">${R.fmtSecs(rec.activeSecs)} ${w.planId ? 'running' : 'work'} · ${R.fmtSecs(el)} in total</p>` : '<p class="wo-sub">Under a minute, so it was not saved.</p>'}
+      ${!completed && keep && w.planId ? '<p class="wo-sub small">If you did the session, you can still count it.</p>' : ''}
+    </div>
+    <div class="wo-foot"><div class="wo-actions">
+      ${!completed && keep && w.planId ? '<button data-act="wo-mark-done">Count it as done</button>' : ''}
+      <button class="primary big" data-act="wo-close">Close</button>
+    </div></div></div>`;
+  if (!d.open) d.showModal();
+}
+
+async function markLastRunDone() {
+  const r = S.runs.find((x) => x.id === W.lastRunId);
+  if (!r) return closeWorkout();
+  r.completed = true;
+  await DB.write(['runs'], (s) => s.runs.put(r));
+  closeWorkout();
+  toast('Counted as done');
+}
+
+function closeWorkout() {
+  const d = woDlg();
+  if (d.open) d.close();
+  d.innerHTML = '';
+  render();
+}
+
+function stopWorkoutUi() {
+  W.active = null;
+  stopCues();
+  clearInterval(W.timer);
+  releaseWakeLock();
+  const d = woDlg();
+  if (d.open) d.close();
+  d.innerHTML = '';
+}
+
+// The Android back button would otherwise close the full-screen timer.
+woDlg().addEventListener('cancel', (e) => e.preventDefault());
+// A tap anywhere in the timer re-enables sound after a reload.
+woDlg().addEventListener('click', unlockAudio);
+
+// ---------- cues ----------
+async function acquireWakeLock() {
+  if (!W.active || W.active.pausedAt || S.runPrefs.cueMode !== 'screen' || document.hidden) return;
+  try { if (!W.wakeLock) { W.wakeLock = await navigator.wakeLock?.request('screen'); W.wakeLock?.addEventListener('release', () => { W.wakeLock = null; }); } } catch { /* not allowed */ }
+}
+function releaseWakeLock() { W.wakeLock?.release().catch(() => {}); W.wakeLock = null; }
+
+function unlockAudio() {
+  try {
+    W.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (W.ctx.state === 'suspended') W.ctx.resume();
+  } catch { /* no audio */ }
+}
+function screenCue(kind) {
+  if (S.runPrefs.cueMode !== 'screen' && kind !== 'finish') return;
+  const ctx = W.ctx;
+  if (!ctx || ctx.state !== 'running') return;
+  const t0 = ctx.currentTime + 0.02;
+  for (const [f, off, dur] of R.CUE_TONES[kind]) {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0, t0 + off);
+    g.gain.linearRampToValueAtTime(0.35, t0 + off + 0.01);
+    g.gain.setValueAtTime(0.35, t0 + off + dur - 0.02);
+    g.gain.linearRampToValueAtTime(0, t0 + off + dur);
+    o.connect(g).connect(ctx.destination);
+    o.start(t0 + off);
+    o.stop(t0 + off + dur + 0.02);
+  }
+}
+const vibrate = (p) => { try { navigator.vibrate?.(p); } catch { /* ignore */ } };
+let localVoice;
+function pickVoice() {
+  if (localVoice !== undefined) return localVoice;
+  const vs = window.speechSynthesis?.getVoices?.() || [];
+  if (!vs.length) return null; // voices may load later; try again next time
+  const lang = (navigator.language || 'en').slice(0, 2);
+  // Only on-device voices, so nothing is sent off the phone.
+  localVoice = vs.find((v) => v.localService && v.lang.startsWith(lang)) || vs.find((v) => v.localService) || null;
+  return localVoice;
+}
+function say(text) {
+  if (!S.runPrefs.voice || S.runPrefs.cueMode !== 'screen' || !window.speechSynthesis) return;
+  const v = pickVoice();
+  if (!v) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = v;
+  u.lang = v.lang;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+function cueSegment(seg, first) {
+  const effort = R.isEffort(seg.kind);
+  screenCue(first ? 'start' : effort ? 'effort' : 'easy');
+  vibrate(effort ? [200, 100, 200, 100, 400] : [500]);
+  say(`${R.KIND_LABEL[seg.kind]}, ${R.speakSecs(seg.secs)}`);
+}
+
+function startCues() {
+  stopCues(true);
+  if (S.runPrefs.cueMode !== 'audio' || !W.active) return;
+  const w = W.active;
+  W.audioUrl = URL.createObjectURL(new Blob([R.cueWav(w.segs)], { type: 'audio/wav' }));
+  W.audio = new Audio(W.audioUrl);
+  W.audio.preload = 'auto';
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: w.title, artist: 'Fasting tracker', artwork: [{ src: 'icons/icon-192.png', sizes: '192x192', type: 'image/png' }] });
+    navigator.mediaSession.setActionHandler('pause', () => run(pauseWorkout));
+    navigator.mediaSession.setActionHandler('play', () => run(resumeWorkout));
+  }
+  syncAudio(!w.pausedAt);
+}
+function syncAudio(play) {
+  const a = W.audio, w = W.active;
+  if (!a || !w) return;
+  a.currentTime = Math.max(0, R.workoutElapsed(w, Date.now()));
+  if (play) a.play().catch(() => toast('Tap Resume to start the cue track.'));
+  else a.pause();
+}
+function stopCues(keepSpeech) {
+  if (W.audio) { W.audio.pause(); W.audio.src = ''; W.audio = null; }
+  if (W.audioUrl) { URL.revokeObjectURL(W.audioUrl); W.audioUrl = null; }
+  if (!keepSpeech) window.speechSynthesis?.cancel?.();
+}
+
 // ---------- boot ----------
+window.addEventListener('db-blocked', () => {
+  $('#screen').innerHTML = '<div class="wrap title"><h1>Updating…</h1><p>Another copy of this app is still open. Close it (swipe it away from recent apps) and this will finish by itself. Your data is safe.</p></div>';
+});
 async function boot() {
   try {
     await load();
@@ -1127,13 +1623,15 @@ async function boot() {
   }
   go(location.hash.slice(1) || 'today');
   armReminder();
+  if (W.stored) resumeStoredWorkout();
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
     let reloadPending = false;
-    const reloadNow = () => { if (!sheet().open) location.reload(); else reloadPending = true; };
+    const reloadNow = () => { if (!sheet().open && !W.active) location.reload(); else reloadPending = true; };
     // A new version took over: reload so the page runs the new code. Waits if a sheet is open.
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadNow(); });
-    sheet().addEventListener('close', () => { if (reloadPending) location.reload(); });
+    sheet().addEventListener('close', () => { if (reloadPending && !W.active) location.reload(); });
+    woDlg().addEventListener('close', () => { if (reloadPending && !sheet().open) location.reload(); });
     navigator.serviceWorker.register('sw.js', { type: 'module', updateViaCache: 'none' })
       .then((reg) => {
         // Check for a new version whenever the app comes back to the foreground.

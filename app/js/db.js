@@ -2,7 +2,7 @@
 // Every write is one transaction.
 
 const DB_NAME = 'fasting-tracker';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbp = null;
 
 export function openDB() {
@@ -18,9 +18,19 @@ export function openDB() {
         db.createObjectStore('days', { keyPath: 'localDate' });
         db.createObjectStore('kv');
       }
+      if (e.oldVersion < 2) {
+        db.createObjectStore('runs', { keyPath: 'id' });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      // A newer version of the app needs to upgrade the database: close so it isn't blocked.
+      db.onversionchange = () => { db.close(); dbp = null; };
+      resolve(db);
+    };
+    req.onerror = () => { dbp = null; reject(req.error); };
+    // An older copy of the app still has the database open. The upgrade continues by itself once it closes.
+    req.onblocked = () => globalThis.dispatchEvent?.(new Event('db-blocked'));
   });
   return dbp;
 }
@@ -52,10 +62,14 @@ export async function kvGet(key) {
 export const kvSet = (key, val) => write(['kv'], (s) => (val === undefined || val === null ? s.kv.delete(key) : s.kv.put(val, key)));
 
 export async function loadAll() {
-  const [fasts, meals, days, settings, activeFast, lastExportAt] = await Promise.all([
-    getAll('fasts'), getAll('meals'), getAll('days'), kvGet('settings'), kvGet('activeFast'), kvGet('lastExportAt'),
+  const [fasts, meals, days, runs, settings, activeFast, lastExportAt, runPlan, runPrefs, activeWorkout] = await Promise.all([
+    getAll('fasts'), getAll('meals'), getAll('days'), getAll('runs'),
+    kvGet('settings'), kvGet('activeFast'), kvGet('lastExportAt'), kvGet('runPlan'), kvGet('runPrefs'), kvGet('activeWorkout'),
   ]);
-  return { fasts, meals, days, settings, activeFast: activeFast || null, lastExportAt: lastExportAt || null };
+  return {
+    fasts, meals, days, runs, settings, activeFast: activeFast || null, lastExportAt: lastExportAt || null,
+    runPlan: runPlan || null, runPrefs: runPrefs || null, activeWorkout: activeWorkout || null,
+  };
 }
 
 export const newId = () =>

@@ -2,6 +2,13 @@
 
 An offline-only intermittent fasting tracker. It is plain HTML, CSS and JavaScript with no build step, no dependencies and no server-side code. All data stays in the browser's private storage (IndexedDB) on your phone.
 
+## Features
+Fasting timer and schedule, body status (metabolic stages), meals, water, weight with a goal, and a Run tab:
+Couch to 5K (the standard 9-week schedule), 5K to 10K (8 weeks), half marathon (12 weeks) and marathon (16 weeks),
+plus a custom interval timer. Cues are beeps (rising = run/work, falling = walk/rest, ticks = 3-2-1), optional
+spoken cues using an on-device voice, and vibration. "Screen off" mode plays the cues as an audio track so they
+keep sounding with the phone locked.
+
 ## Layout
 - `app/`: the whole app. Deploy this folder as-is.
 - `test/`: unit tests for schedule maths (midnight wrap, DST), streak, units and the import validator.

@@ -1,10 +1,11 @@
 // Pure functions: schedule maths, stats, units, formatting, import validation.
 // No DOM and no storage here, so everything can be unit-tested in Node.
+import { validateRuns, cleanRun, normalizeRunPlan, normalizeRunPrefs } from './run.js';
 
-export const APP_VERSION = 5;
+export const APP_VERSION = 6;
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2; // 2 added runs, runPlan and runPrefs
 export const KG_PER_LB = 0.45359237;
 export const MEAL_TYPES = ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Drink'];
 export const PRESETS = [
@@ -228,7 +229,7 @@ export function validateImport(obj, now = Date.now()) {
   if (!isInt(obj.schemaVersion) || obj.schemaVersion < 1) err('Missing schema version.');
   else if (obj.schemaVersion > SCHEMA_VERSION) err(`File is from a newer version (schema ${obj.schemaVersion}).`);
   const arr = (k) => (obj[k] === undefined ? [] : Array.isArray(obj[k]) ? obj[k] : (err(`"${k}" must be a list.`), []));
-  const fasts = arr('fasts'), meals = arr('meals'), days = arr('days');
+  const fasts = arr('fasts'), meals = arr('meals'), days = arr('days'), runs = arr('runs');
   const slack = 5 * MIN; // tolerate small clock differences between phones
 
   const fastIds = new Set();
@@ -274,6 +275,8 @@ export function validateImport(obj, now = Date.now()) {
     else activeFast = { startAt: a.startAt, goalHours: a.goalHours };
   }
 
+  validateRuns(runs, err, now);
+
   if (errors.length) return { ok: false, errors };
   const data = {
     settings: normalizeSettings(obj.settings),
@@ -281,6 +284,9 @@ export function validateImport(obj, now = Date.now()) {
     fasts: fasts.map((f) => ({ id: f.id, startAt: f.startAt, endAt: f.endAt, goalHours: f.goalHours })),
     meals: meals.map((m) => ({ id: m.id, eatenAt: m.eatenAt, localDate: m.localDate, name: m.name.trim(), type: m.type, kcal: m.kcal ?? null, note: m.note ?? '' })),
     days: days.map((d) => ({ localDate: d.localDate, waterMl: d.waterMl, weightKg: d.weightKg ?? null })),
+    runs: runs.map(cleanRun),
+    runPlan: normalizeRunPlan(obj.runPlan),
+    runPrefs: normalizeRunPrefs(obj.runPrefs),
   };
   return {
     ok: true,
@@ -291,6 +297,7 @@ export function validateImport(obj, now = Date.now()) {
       meals: data.meals.length,
       weighIns: data.days.filter((d) => d.weightKg != null).length,
       waterDays: data.days.filter((d) => d.waterMl > 0).length,
+      runs: data.runs.length,
     },
   };
 }

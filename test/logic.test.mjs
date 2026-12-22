@@ -150,7 +150,7 @@ const good = () => ({
 test('import validator accepts a good file and counts records', () => {
   const v = L.validateImport(good(), NOW);
   assert.equal(v.ok, true, v.errors.join('; '));
-  assert.deepEqual(v.counts, { fasts: 1, meals: 1, weighIns: 1, waterDays: 2 });
+  assert.deepEqual(v.counts, { fasts: 1, meals: 1, weighIns: 1, waterDays: 2, runs: 0 });
   assert.equal(v.data.settings.fastHours, 18);
   assert.equal(v.data.settings.unit, 'lb');
   assert.deepEqual(v.data.activeFast, { startAt: NOW - 2 * H, goalHours: 18 });

@@ -3,10 +3,10 @@
 import { endActiveFast, startFast, kvGet } from './js/db.js';
 import { normalizeSettings, fmtDur, fastDuration } from './js/logic.js';
 
-const VERSION = 'ft-v5'; // keep in step with APP_VERSION in js/logic.js (npm run check enforces it)
+const VERSION = 'ft-v6'; // keep in step with APP_VERSION in js/logic.js (npm run check enforces it)
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/logic.js', 'js/db.js', 'fonts/Outfit.ttf',
+  'js/app.js', 'js/logic.js', 'js/db.js', 'js/run.js', 'fonts/Outfit.ttf',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/badge-96.png',
 ];
 
