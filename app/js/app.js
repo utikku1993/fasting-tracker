@@ -42,6 +42,7 @@ const S = {
   dayLogDate: L.localDate(Date.now()),
   histLimit: 50,
   renderedDay: null,
+  slip: null, // { at, until }: after "I slipped", eat until the next scheduled fast
   runs: [],
   runPlan: null,
   runPrefs: R.normalizeRunPrefs(null),
@@ -57,6 +58,7 @@ async function load() {
   S.days = new Map(d.days.map((x) => [x.localDate, x]));
   S.lastExportAt = d.lastExportAt;
   S.runs = d.runs;
+  S.slip = d.slip;
   S.runPlan = R.normalizeRunPlan(d.runPlan);
   S.runPrefs = R.normalizeRunPrefs(d.runPrefs);
   W.stored = d.activeWorkout;
@@ -114,6 +116,7 @@ async function setGoalWeight(kg) {
 async function startFast(at) {
   if (at > Date.now()) return toast("A fast can't start in the future.");
   S.active = await DB.startFast(at, S.settings.fastHours);
+  S.slip = null;
   requestPersistence();
   changed('Fast started');
 }
@@ -177,6 +180,14 @@ function timerView(now) {
       aria: `Fasting, ${L.speakDur(el)} of ${a.goalHours}${done ? ', goal reached' : ''}`,
     };
   }
+  const slip = S.slip;
+  if (slip && slip.until > now) {
+    return {
+      key: 'slip', p: (now - slip.at) / (slip.until - slip.at), color: '#FFB199',
+      label: 'Eating window', clock: L.fmtClock(slip.until - now), detail: `Next fast due ${fmtTime(slip.until)}`,
+      aria: `Eating window, ${L.speakDur(slip.until - now)} until your next fast`,
+    };
+  }
   const st = L.scheduleState(now, S.settings);
   if (st.phase === 'eating') {
     return {
@@ -236,7 +247,7 @@ const dayFrac = (ms) => { const d = new Date(ms); return (d.getHours() * 60 + d.
 
 // ---------- body status (metabolic stages) ----------
 function metabHtml(now) {
-  const from = L.metabolicClockStart(now, S.active, S.meals);
+  const from = L.metabolicClockStart(now, S.active, S.meals, S.slip?.at ?? null);
   if (from === null) return '<p class="empty">Log a meal or start a fast to see what your body is likely doing.</p>';
   const el = now - from;
   const m = L.metabolicStage(el);
@@ -265,7 +276,7 @@ function metabHtml(now) {
 function updateMetab(now) {
   const box = $('#metab');
   if (!box) return;
-  const from = L.metabolicClockStart(now, S.active, S.meals);
+  const from = L.metabolicClockStart(now, S.active, S.meals, S.slip?.at ?? null);
   const key = from === null ? 'none' : `${from}:${L.metabolicStage(now - from).index}:${Math.floor((now - from) / MIN)}`;
   if (key !== lastMetabKey) { box.innerHTML = metabHtml(now); lastMetabKey = key; }
 }
@@ -845,7 +856,7 @@ function openActiveFastSheet() {
     <p class="error" id="sheet-error" role="alert"></p>
     <div class="actions">
       <button type="button" class="danger" data-act="discard-fast">Discard fast</button>
-      <button type="button" data-act="restart-fast">I slipped: restart</button>
+      <button type="button" data-act="restart-fast">I slipped</button>
       <span class="grow"></span>
       <button type="button" data-act="close-sheet">Cancel</button><button class="primary" type="submit">Save</button>
     </div>
@@ -861,49 +872,69 @@ function openActiveFastSheet() {
   });
 }
 
-// For when you eat during a fast: close the broken fast (save or discard it), optionally log what you
-// ate, and start a new fast from that moment. All in one transaction.
+// For when you eat during a fast. Asks what to do next: wait for the next scheduled fast (eat until the
+// next window close) or restart the fast from when you ate. Ending the old fast, logging what was eaten
+// and the new state are written in one transaction.
 function openRestartSheet() {
   const a = S.active;
   if (!a) return;
   const now = Date.now();
   openSheet(`<form novalidate>
-    ${sheetHead('Restart your fast')}
-    <p class="muted small">It happens. Say when you ate and a new fast starts from then, with the same goal.</p>
-    <div class="field-row">
-      <div class="field"><label for="rs-at">When did you eat?</label><input id="rs-at" name="at" type="datetime-local" required value="${L.toLocalInput(now)}"></div>
-      <div class="field"><label for="rs-goal">New fast goal (hours)</label><input id="rs-goal" name="goal" type="number" inputmode="numeric" min="1" max="72" step="1" value="${a.goalHours}"></div>
-    </div>
+    ${sheetHead('I slipped')}
+    <p class="muted small">It happens. Tell the app when you ate and how you'd like to carry on.</p>
+    <div class="field"><label for="rs-at">When did you eat?</label><input id="rs-at" name="at" type="datetime-local" required value="${L.toLocalInput(now)}"></div>
     <div class="field"><label for="rs-what">What did you eat? (optional, saved as a meal)</label><input id="rs-what" name="what" maxlength="120" autocomplete="off"></div>
+    <fieldset class="plain"><legend class="small muted">What next?</legend>
+      <label class="check"><input type="radio" name="next" value="wait" checked><span><strong>Wait for my next scheduled fast</strong><br>
+        <span class="small muted" id="rs-wait-text"></span></span></label>
+      <label class="check"><input type="radio" name="next" value="restart"><span><strong>Restart my fast from when I ate</strong><br>
+        <span class="small muted" id="rs-restart-text"></span></span></label>
+    </fieldset>
     <fieldset class="plain"><legend class="small muted">The fast you just broke</legend>
       <label class="check"><input type="radio" name="keep" value="save" checked><span>Save it to History, ending when you ate</span></label>
       <label class="check"><input type="radio" name="keep" value="discard"><span>Discard it</span></label>
     </fieldset>
     <p class="error" id="sheet-error" role="alert"></p>
-    <div class="actions"><button type="button" data-act="close-sheet">Cancel</button><button class="primary" type="submit">Restart fast</button></div>
+    <div class="actions"><button type="button" data-act="close-sheet">Cancel</button><button class="primary" type="submit">Save</button></div>
   </form>`, async (fd) => {
     const at = L.fromLocalInput(fd.get('at'));
-    const goalHours = Number(fd.get('goal'));
     const what = String(fd.get('what') || '').trim().slice(0, 120);
     const keep = fd.get('keep') === 'save';
+    const restart = fd.get('next') === 'restart';
     if (!Number.isFinite(at)) return sheetError('Pick when you ate.');
     if (at > Date.now() + MIN) return sheetError("That time can't be in the future.");
     if (at <= a.startAt) return sheetError(`Pick a time after your fast started (${fmtWhen(a.startAt)}). To change the start instead, use Edit fast.`);
-    if (!Number.isInteger(goalHours) || goalHours < 1 || goalHours > 72) return sheetError('Goal must be 1 to 72 whole hours.');
     const broken = keep ? { id: DB.newId(), startAt: a.startAt, endAt: at, goalHours: a.goalHours } : null;
     const meal = what ? { id: DB.newId(), eatenAt: at, localDate: L.localDate(at), name: what, type: L.defaultMealType(at), kcal: null, note: '' } : null;
-    const next = { startAt: at, goalHours };
+    const next = restart ? { startAt: at, goalHours: a.goalHours } : null;
+    const slip = restart ? null : { at, until: L.slipEatingUntil(at, S.settings) };
     await DB.write(['fasts', 'meals', 'kv'], (st) => {
       if (broken) st.fasts.put(broken);
       if (meal) st.meals.put(meal);
-      st.kv.put(next, 'activeFast');
+      if (next) st.kv.put(next, 'activeFast'); else st.kv.delete('activeFast');
+      if (slip) st.kv.put(slip, 'slip'); else st.kv.delete('slip');
     });
     if (broken) S.fasts.push(broken);
     if (meal) S.meals.push(meal);
     S.active = next;
+    S.slip = slip;
     closeSheet();
-    changed(`New fast started from ${fmtTime(at)}${broken ? ` · ${L.fmtDur(L.fastDuration(broken))} fast saved` : ''}`);
+    const saved = broken ? ` ${L.fmtDur(L.fastDuration(broken))} fast saved.` : '';
+    if (restart) changed(`New fast started from ${fmtTime(at)}.${saved}`);
+    else if (slip.until > Date.now()) changed(`Eating window until ${fmtWhen(slip.until)}.${saved}`);
+    else changed(`Your next fast is due now.${saved}`);
   });
+  const explain = () => {
+    const t = L.fromLocalInput($('#rs-at').value);
+    if (!Number.isFinite(t)) return;
+    const until = L.slipEatingUntil(t, S.settings);
+    $('#rs-wait-text').textContent = until > Date.now()
+      ? `Eat until ${fmtWhen(until)}, when your next fast is due.`
+      : 'Your next scheduled fast is already due, so you can start it straight away.';
+    $('#rs-restart-text').textContent = `A new ${a.goalHours}h fast starts from ${fmtWhen(t)}, ending ${fmtWhen(t + a.goalHours * HOUR)}.`;
+  };
+  $('#rs-at').addEventListener('input', explain);
+  explain();
 }
 
 function openPastFastSheet(fast = null) {
@@ -1084,7 +1115,7 @@ function armReminder() {
   clearTimeout(remTimer);
   remTimer = null;
   if (!canNotify()) return;
-  const r = L.nextReminder(Date.now(), S.settings, S.active);
+  const r = L.nextReminder(Date.now(), S.settings, S.active, S.slip);
   if (!r) return;
   const delay = r.at - Date.now();
   if (delay < -10 * MIN) return; // too late to be useful

@@ -2,7 +2,7 @@
 // No DOM and no storage here, so everything can be unit-tested in Node.
 import { validateRuns, cleanRun, normalizeRunPlan, normalizeRunPrefs } from './run.js';
 
-export const APP_VERSION = 7;
+export const APP_VERSION = 8;
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
 export const SCHEMA_VERSION = 2; // 2 added runs, runPlan and runPrefs
@@ -109,8 +109,15 @@ export function planSummary(s, fmtTime) {
   return `Eat ${a} – ${b}, fast ${b} – ${a} (${s.fastHours}h)`;
 }
 
-/** The single reminder that should be pending, or null. */
-export function nextReminder(now, s, active) {
+/** After a slip at `at`: eat until the next scheduled eating-window close, when the next fast is due. */
+export function slipEatingUntil(at, s) {
+  const st = scheduleState(at, s);
+  return st.phase === 'eating' ? st.close : windowOn(localDate(st.nextOpen), s).close;
+}
+
+/** The single reminder that should be pending, or null. `slip` is { at, until } after "I slipped". */
+export function nextReminder(now, s, active, slip = null) {
+  if (!active && slip && slip.until > now) return s.remindFastStart ? { kind: 'fastStart', at: slip.until } : null;
   if (active) {
     if (!s.remindFastEnd) return null;
     return { kind: 'fastEnd', at: active.startAt + active.goalHours * HOUR, goalHours: active.goalHours };
@@ -367,8 +374,8 @@ export function metabolicStage(elapsedMs) {
 
 /** Body status is counted from the later of the fast's start and the last meal before now.
  *  Drinks count only if they have calories. Returns epoch ms or null when there is nothing to count from. */
-export function metabolicClockStart(now, active, meals) {
-  let last = null;
+export function metabolicClockStart(now, active, meals, slipAt = null) {
+  let last = slipAt !== null && slipAt <= now ? slipAt : null;
   for (const m of meals) {
     if (m.eatenAt > now) continue;
     if (m.type === 'Drink' && !(m.kcal > 0)) continue;

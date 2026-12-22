@@ -62,13 +62,13 @@ export async function kvGet(key) {
 export const kvSet = (key, val) => write(['kv'], (s) => (val === undefined || val === null ? s.kv.delete(key) : s.kv.put(val, key)));
 
 export async function loadAll() {
-  const [fasts, meals, days, runs, settings, activeFast, lastExportAt, runPlan, runPrefs, activeWorkout] = await Promise.all([
+  const [fasts, meals, days, runs, settings, activeFast, lastExportAt, runPlan, runPrefs, activeWorkout, slip] = await Promise.all([
     getAll('fasts'), getAll('meals'), getAll('days'), getAll('runs'),
-    kvGet('settings'), kvGet('activeFast'), kvGet('lastExportAt'), kvGet('runPlan'), kvGet('runPrefs'), kvGet('activeWorkout'),
+    kvGet('settings'), kvGet('activeFast'), kvGet('lastExportAt'), kvGet('runPlan'), kvGet('runPrefs'), kvGet('activeWorkout'), kvGet('slip'),
   ]);
   return {
     fasts, meals, days, runs, settings, activeFast: activeFast || null, lastExportAt: lastExportAt || null,
-    runPlan: runPlan || null, runPrefs: runPrefs || null, activeWorkout: activeWorkout || null,
+    runPlan: runPlan || null, runPrefs: runPrefs || null, activeWorkout: activeWorkout || null, slip: slip || null,
   };
 }
 
@@ -94,6 +94,6 @@ export async function endActiveFast(endAt) {
 
 export async function startFast(startAt, goalHours) {
   const a = { startAt, goalHours };
-  await write(['kv'], (s) => s.kv.put(a, 'activeFast'));
+  await write(['kv'], (s) => { s.kv.put(a, 'activeFast'); s.kv.delete('slip'); });
   return a;
 }

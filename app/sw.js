@@ -3,7 +3,7 @@
 import { endActiveFast, startFast, kvGet } from './js/db.js';
 import { normalizeSettings, fmtDur, fastDuration } from './js/logic.js';
 
-const VERSION = 'ft-v7'; // keep in step with APP_VERSION in js/logic.js (npm run check enforces it)
+const VERSION = 'ft-v8'; // keep in step with APP_VERSION in js/logic.js (npm run check enforces it)
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/logic.js', 'js/db.js', 'js/run.js', 'fonts/Outfit.ttf',

@@ -229,3 +229,26 @@ test('metabolic clock counts from the later of fast start and last caloric meal'
   assert.equal(L.metabolicClockStart(now, { startAt: 92 * H, goalHours: 16 }, [meal(90)]), 92 * H);
   assert.equal(L.metabolicClockStart(now, { startAt: 92 * H, goalHours: 16 }, [meal(90), meal(97)]), 97 * H);
 });
+
+test('after a slip you eat until the next scheduled window close', () => {
+  const s = S({ fastHours: 16, eatWindowStart: '12:00' }); // eat 12:00–20:00
+  assert.equal(L.slipEatingUntil(at(2026, 12, 23, 10), s), at(2026, 12, 23, 20)); // morning slip: until 8 pm today
+  assert.equal(L.slipEatingUntil(at(2026, 12, 23, 15), s), at(2026, 12, 23, 20)); // inside the window
+  assert.equal(L.slipEatingUntil(at(2026, 12, 23, 22), s), at(2026, 12, 24, 20)); // after tonight's close: tomorrow 8 pm
+  const wrap = S({ fastHours: 16, eatWindowStart: '18:00' }); // eat 18:00–02:00
+  assert.equal(L.slipEatingUntil(at(2026, 12, 23, 10), wrap), at(2026, 12, 24, 2));
+});
+
+test('reminder after a slip is the time the next fast is due', () => {
+  const s = S({ remindFastStart: true });
+  const slip = { at: at(2026, 12, 23, 10), until: at(2026, 12, 23, 20) };
+  assert.deepEqual(L.nextReminder(at(2026, 12, 23, 11), s, null, slip), { kind: 'fastStart', at: slip.until });
+  assert.equal(L.nextReminder(at(2026, 12, 23, 11), S({ remindFastStart: false }), null, slip), null);
+  // a running fast wins over an old slip
+  assert.equal(L.nextReminder(at(2026, 12, 23, 11), S(), { startAt: 0, goalHours: 16 }, slip).kind, 'fastEnd');
+});
+
+test('body status counts from the slip', () => {
+  assert.equal(L.metabolicClockStart(10 * H, null, [{ eatenAt: 2 * H, type: 'Lunch', kcal: null }], 8 * H), 8 * H);
+  assert.equal(L.metabolicClockStart(10 * H, null, [{ eatenAt: 9 * H, type: 'Lunch', kcal: null }], 8 * H), 9 * H);
+});
