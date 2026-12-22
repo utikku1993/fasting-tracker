@@ -2,7 +2,7 @@
 // No DOM and no storage here, so everything can be unit-tested in Node.
 import { validateRuns, cleanRun, normalizeRunPlan, normalizeRunPrefs } from './run.js';
 
-export const APP_VERSION = 6;
+export const APP_VERSION = 7;
 export const MIN = 60_000;
 export const HOUR = 60 * MIN;
 export const SCHEMA_VERSION = 2; // 2 added runs, runPlan and runPrefs

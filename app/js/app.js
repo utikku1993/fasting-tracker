@@ -196,7 +196,7 @@ function timerView(now) {
 
 function heroActions(v) {
   if (v.key === 'fasting') {
-    return `<button class="primary" data-act="end-fast">End fast</button><button data-act="edit-fast">Edit fast</button>`;
+    return `<button class="primary" data-act="end-fast">End fast</button><button data-act="edit-fast">Edit fast</button><button data-act="restart-fast">I slipped</button>`;
   }
   return `<button class="primary" data-act="start-fast">Start fast</button>` +
     (v.startFrom ? `<button data-act="start-from" data-at="${v.startFrom}">Start from ${fmtTime(v.startFrom)}</button>` : '');
@@ -845,6 +845,7 @@ function openActiveFastSheet() {
     <p class="error" id="sheet-error" role="alert"></p>
     <div class="actions">
       <button type="button" class="danger" data-act="discard-fast">Discard fast</button>
+      <button type="button" data-act="restart-fast">I slipped: restart</button>
       <span class="grow"></span>
       <button type="button" data-act="close-sheet">Cancel</button><button class="primary" type="submit">Save</button>
     </div>
@@ -857,6 +858,51 @@ function openActiveFastSheet() {
     S.active = await DB.startFast(startAt, goalHours);
     closeSheet();
     changed('Fast updated');
+  });
+}
+
+// For when you eat during a fast: close the broken fast (save or discard it), optionally log what you
+// ate, and start a new fast from that moment. All in one transaction.
+function openRestartSheet() {
+  const a = S.active;
+  if (!a) return;
+  const now = Date.now();
+  openSheet(`<form novalidate>
+    ${sheetHead('Restart your fast')}
+    <p class="muted small">It happens. Say when you ate and a new fast starts from then, with the same goal.</p>
+    <div class="field-row">
+      <div class="field"><label for="rs-at">When did you eat?</label><input id="rs-at" name="at" type="datetime-local" required value="${L.toLocalInput(now)}"></div>
+      <div class="field"><label for="rs-goal">New fast goal (hours)</label><input id="rs-goal" name="goal" type="number" inputmode="numeric" min="1" max="72" step="1" value="${a.goalHours}"></div>
+    </div>
+    <div class="field"><label for="rs-what">What did you eat? (optional, saved as a meal)</label><input id="rs-what" name="what" maxlength="120" autocomplete="off"></div>
+    <fieldset class="plain"><legend class="small muted">The fast you just broke</legend>
+      <label class="check"><input type="radio" name="keep" value="save" checked><span>Save it to History, ending when you ate</span></label>
+      <label class="check"><input type="radio" name="keep" value="discard"><span>Discard it</span></label>
+    </fieldset>
+    <p class="error" id="sheet-error" role="alert"></p>
+    <div class="actions"><button type="button" data-act="close-sheet">Cancel</button><button class="primary" type="submit">Restart fast</button></div>
+  </form>`, async (fd) => {
+    const at = L.fromLocalInput(fd.get('at'));
+    const goalHours = Number(fd.get('goal'));
+    const what = String(fd.get('what') || '').trim().slice(0, 120);
+    const keep = fd.get('keep') === 'save';
+    if (!Number.isFinite(at)) return sheetError('Pick when you ate.');
+    if (at > Date.now() + MIN) return sheetError("That time can't be in the future.");
+    if (at <= a.startAt) return sheetError(`Pick a time after your fast started (${fmtWhen(a.startAt)}). To change the start instead, use Edit fast.`);
+    if (!Number.isInteger(goalHours) || goalHours < 1 || goalHours > 72) return sheetError('Goal must be 1 to 72 whole hours.');
+    const broken = keep ? { id: DB.newId(), startAt: a.startAt, endAt: at, goalHours: a.goalHours } : null;
+    const meal = what ? { id: DB.newId(), eatenAt: at, localDate: L.localDate(at), name: what, type: L.defaultMealType(at), kcal: null, note: '' } : null;
+    const next = { startAt: at, goalHours };
+    await DB.write(['fasts', 'meals', 'kv'], (st) => {
+      if (broken) st.fasts.put(broken);
+      if (meal) st.meals.put(meal);
+      st.kv.put(next, 'activeFast');
+    });
+    if (broken) S.fasts.push(broken);
+    if (meal) S.meals.push(meal);
+    S.active = next;
+    closeSheet();
+    changed(`New fast started from ${fmtTime(at)}${broken ? ` · ${L.fmtDur(L.fastDuration(broken))} fast saved` : ''}`);
   });
 }
 
@@ -1103,6 +1149,7 @@ const ACTIONS = {
   'start-from': (b) => startFast(Number(b.dataset.at)),
   'end-fast': () => endFast(),
   'edit-fast': () => openActiveFastSheet(),
+  'restart-fast': () => openRestartSheet(),
   'discard-fast': async (b) => {
     if (!confirmTap(b)) return;
     await DB.kvSet('activeFast', null);

@@ -258,3 +258,4 @@ fieldset.plans { border: 0; padding: 0; margin: 0 0 16px; display: grid; gap: 8p
 .workout button.danger { color: inherit; }
 .workout button.armed { background: #15152B; color: #fff; }
 .workout button.big { min-width: 160px; min-height: 56px; font-size: 1.125rem; }
+fieldset.plain { border: 0; padding: 0; margin: 0 0 8px; }
